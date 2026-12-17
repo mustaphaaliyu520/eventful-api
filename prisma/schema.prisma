@@ -1,0 +1,133 @@
+// prisma/schema.prisma
+generator client {
+  provider = "prisma-client-js"
+}
+
+datasource db {
+  provider = "postgresql"
+}
+
+enum Role {
+  CREATOR
+  EVENTEE
+}
+
+enum TicketStatus {
+  PENDING_PAYMENT
+  CONFIRMED
+  CANCELLED
+}
+
+enum PaymentStatus {
+  INITIALIZED
+  SUCCESS
+  FAILED
+}
+
+enum ReminderChannel {
+  EMAIL
+  IN_APP
+}
+
+enum ReminderSource {
+  CREATOR_DEFAULT
+  EVENTEE_CUSTOM
+}
+
+model User {
+  id           String   @id @default(uuid())
+  name         String
+  email        String   @unique
+  passwordHash String
+  role         Role     @default(EVENTEE)
+  createdAt    DateTime @default(now())
+
+  events     Event[]    @relation("EventCreator")
+  tickets    Ticket[]   @relation("EventeeTickets")
+  payments   Payment[]  @relation("EventeePayments")
+  reminders  Reminder[]
+  scansGiven Ticket[]   @relation("TicketScanner")
+}
+
+model Event {
+  id                   String   @id @default(uuid())
+  creatorId            String
+  title                String
+  description          String
+  venue                String
+  startAt              DateTime
+  endAt                DateTime?
+  capacity             Int      @default(0)
+  priceMinor           Int      @default(0) // e.g., kobo for NGN; 0 = free
+  currency             String   @default("NGN")
+  shareSlug            String   @unique
+  defaultReminderOffsets String[] @default([]) // e.g., ["1w", "1d"]
+  createdAt            DateTime @default(now())
+  updatedAt            DateTime @updatedAt
+
+  creator   User       @relation("EventCreator", fields: [creatorId], references: [id])
+  tickets   Ticket[]
+  payments  Payment[]
+  reminders Reminder[]
+
+  @@index([creatorId])
+  @@index([startAt])
+}
+
+model Ticket {
+  id                String       @id @default(uuid())
+  eventId           String
+  eventeeId         String
+  quantity          Int          @default(1)
+  status            TicketStatus @default(PENDING_PAYMENT)
+  qrToken           String?      @unique
+  qrScannedAt       DateTime?
+  scannedByUserId   String?
+  createdAt         DateTime     @default(now())
+
+  event       Event     @relation(fields: [eventId], references: [id])
+  eventee     User      @relation("EventeeTickets", fields: [eventeeId], references: [id])
+  scannedBy   User?     @relation("TicketScanner", fields: [scannedByUserId], references: [id])
+  payments    Payment[]
+
+  @@unique([eventId, eventeeId]) // prevents duplicate active ticket per eventee/event unless re-modeled
+  @@index([eventId, status])
+  @@index([eventeeId])
+}
+
+model Payment {
+  id          String        @id @default(uuid())
+  ticketId    String
+  eventId     String
+  eventeeId   String
+  reference   String        @unique
+  amountMinor Int
+  status      PaymentStatus @default(INITIALIZED)
+  paidAt      DateTime?
+  rawPayload  Json?
+  createdAt   DateTime      @default(now())
+
+  ticket  Ticket @relation(fields: [ticketId], references: [id])
+  event   Event  @relation(fields: [eventId], references: [id])
+  eventee User   @relation("EventeePayments", fields: [eventeeId], references: [id])
+
+  @@index([eventId, status])
+  @@index([eventeeId])
+}
+
+model Reminder {
+  id        String          @id @default(uuid())
+  eventId   String
+  userId    String
+  remindAt  DateTime
+  channel   ReminderChannel @default(EMAIL)
+  source    ReminderSource
+  sentAt    DateTime?
+  createdAt DateTime        @default(now())
+
+  event Event @relation(fields: [eventId], references: [id])
+  user  User  @relation(fields: [userId], references: [id])
+
+  @@index([sentAt, remindAt])
+  @@index([eventId, userId])
+}
